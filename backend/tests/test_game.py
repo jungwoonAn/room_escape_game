@@ -1,9 +1,11 @@
 import os
 import tempfile
+import uuid
 from datetime import timedelta
 
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ["OPENAI_API_KEY"] = ""  # 테스트에서는 요금이 나가지 않음
+os.environ["JWT_SECRET"] = "test-secret-" * 4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,8 +23,17 @@ def client():
         yield c
 
 
+def register(client, nickname="tester", password="password123"):
+    username = "u" + uuid.uuid4().hex[:12]
+    res = client.post("/api/auth/register",
+                      json={"username": username, "password": password, "nickname": nickname})
+    assert res.status_code == 201, res.text
+    return username, {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
 def start(client, name="tester"):
-    return client.post("/api/games", json={"nickname": name}).json()["id"]
+    client.headers.update(register(client, name)[1])
+    return client.post("/api/games", json={}).json()["id"]
 
 
 def submit(client, gid, key, value):
@@ -46,7 +57,7 @@ def test_wrong_answer_and_lock(client):
 
 
 def test_answers_and_locked_prompts_are_hidden(client):
-    state = client.post("/api/games", json={"nickname": "a"}).json()
+    state = client.get(f"/api/games/{start(client)}").json()
     assert "answer" not in str(state) and "7532" not in str(state)
     door = next(o for o in state["objects"] if o["key"] == "door_obj")
     assert door["puzzle"]["locked"] and door["puzzle"]["prompt"] is None
@@ -71,5 +82,5 @@ def test_timeout(client):
 
 
 def test_validation(client):
-    assert client.post("/api/games", json={"nickname": "   "}).status_code == 422
+    client.headers.update(register(client)[1])
     assert client.get("/api/games/none").status_code == 404

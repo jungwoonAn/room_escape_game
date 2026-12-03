@@ -23,12 +23,14 @@ npm run build                     # dist/ 가 있으면 FastAPI가 함께 서비
 | 파일 | 책임 |
 |---|---|
 | `backend/app/main.py` | REST API, 게임 규칙, 타이머, 랭킹 |
+| `backend/app/auth.py` | 비밀번호 해시, JWT, 가입·로그인·로그아웃·탈퇴 |
 | `backend/app/models.py` | DB 테이블 |
 | `backend/app/schemas.py` | 요청 검증 |
 | `backend/app/seed.py` | 테마·사물·퍼즐·아이템 데이터 |
 | `backend/app/chatbot.py` | OpenAI 호출, 오프라인 대체 |
 | `backend/app/config.py` | 환경변수, 힌트 횟수 |
 | `frontend/src/api.js` | fetch 래퍼 (API 호출은 여기에만) |
+| `frontend/src/store/authSlice.js` | 로그인 상태, 401 처리 |
 | `frontend/src/store/gameSlice.js` | 게임 상태, 비동기 thunk |
 | `frontend/src/components/` | 화면 |
 
@@ -41,6 +43,9 @@ npm run build                     # dist/ 가 있으면 FastAPI가 함께 서비
 - 정답 판정, 아이템 지급, 시간 종료는 서버가 결정한다. 프론트 타이머는 표시용이다.
 - `OPENAI_API_KEY`가 비어 있어도 게임은 끝까지 플레이할 수 있어야 한다.
 - 테스트는 실제 OpenAI API를 호출하지 않는다.
+- 사용자별 데이터 API는 `current_user` 의존성을 쓰고 소유자를 확인한다 (게임은 `load_game`/`playing_game`).
+- 비밀번호 해시와 `JWT_SECRET`은 응답과 로그에 남기지 않는다.
+- 사용자에게 딸린 테이블을 추가하면 `auth.withdraw`의 삭제 대상에도 넣는다.
 
 ## 코드 관례
 

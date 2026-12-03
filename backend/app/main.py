@@ -5,20 +5,25 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select, update
+from sqlalchemy import inspect as sa_inspect, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import chatbot, config
+from . import auth, chatbot, config
+from .auth import current_user
 from .database import Base, SessionLocal, engine, get_db
 from .models import (ChatLog, GameObject, GameSession, InventoryItem, Item, Puzzle,
-                     SolvedPuzzle, Theme)
+                     SolvedPuzzle, Theme, User)
 from .schemas import AnswerRequest, ChatRequest, GameCreate, InspectRequest
 from .seed import seed
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    tables = sa_inspect(engine)
+    if tables.has_table("game_sessions") and "user_id" not in {
+            c["name"] for c in tables.get_columns("game_sessions")}:
+        raise RuntimeError("로그인 추가 전의 DB입니다. backend/escape.db를 백업하거나 지운 뒤 다시 실행하세요.")
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         seed(db)
@@ -26,6 +31,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="마법사의 서재 API", lifespan=lifespan)
+app.include_router(auth.router)
 
 
 def now() -> datetime:
@@ -36,9 +42,10 @@ def seconds_since(start: datetime) -> int:
     return int((now() - start).total_seconds())
 
 
-def load_game(game_id: str, db: Session = Depends(get_db)) -> GameSession:
+def load_game(game_id: str, user: User = Depends(current_user),
+              db: Session = Depends(get_db)) -> GameSession:
     game = db.get(GameSession, game_id)
-    if not game:
+    if not game or game.user_id != user.id:
         raise HTTPException(404, "게임을 찾을 수 없습니다.")
     limit = db.get(Theme, game.theme_id).time_limit
     if game.status == "playing" and seconds_since(game.started_at) >= limit:
@@ -91,7 +98,7 @@ def game_state(db: Session, game: GameSession) -> dict:
     total = len(list(db.scalars(select(Puzzle.key).where(Puzzle.theme_id == theme.id))))
     return {
         "id": game.id,
-        "nickname": game.nickname,
+        "nickname": db.get(User, game.user_id).nickname,
         "theme": {"id": theme.id, "name": theme.name, "intro": theme.intro},
         "status": game.status,
         "elapsed_seconds": elapsed,
@@ -113,11 +120,11 @@ def list_themes(db: Session = Depends(get_db)):
 
 
 @app.post("/api/games", status_code=201)
-def create_game(body: GameCreate, db: Session = Depends(get_db)):
+def create_game(body: GameCreate, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not db.get(Theme, body.theme_id):
         raise HTTPException(404, "없는 테마입니다.")
     game = GameSession(id=str(uuid.uuid4()), theme_id=body.theme_id,
-                       nickname=body.nickname, started_at=now())
+                       user_id=user.id, started_at=now())
     db.add(game)
     db.commit()
     return game_state(db, game)
@@ -193,12 +200,13 @@ def chat(body: ChatRequest, game: GameSession = Depends(playing_game), db: Sessi
 
 @app.get("/api/rankings")
 def rankings(theme_id: int = 1, db: Session = Depends(get_db)):
-    q = (select(GameSession)
+    q = (select(GameSession, User.nickname)
+         .join(User, User.id == GameSession.user_id)
          .where(GameSession.theme_id == theme_id, GameSession.status == "escaped")
          .order_by(GameSession.elapsed, GameSession.hints_used)
          .limit(10))
-    return [{"nickname": g.nickname, "elapsed_seconds": g.elapsed, "hints_used": g.hints_used}
-            for g in db.scalars(q)]
+    return [{"nickname": nickname, "elapsed_seconds": g.elapsed, "hints_used": g.hints_used}
+            for g, nickname in db.execute(q)]
 
 
 # `npm run build` 결과가 있으면 FastAPI 하나로 화면까지 서비스

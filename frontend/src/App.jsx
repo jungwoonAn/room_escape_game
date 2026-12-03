@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
+import AuthScreen from './components/AuthScreen.jsx'
 import ChatPanel from './components/ChatPanel.jsx'
 import Inventory from './components/Inventory.jsx'
 import ObjectModal from './components/ObjectModal.jsx'
@@ -7,15 +8,19 @@ import Result from './components/Result.jsx'
 import Room from './components/Room.jsx'
 import StartScreen from './components/StartScreen.jsx'
 import { formatTime } from './format.js'
+import { loadUser, logout } from './store/authSlice.js'
 import { leaveGame, refreshGame, resumeGame, tick } from './store/gameSlice.js'
 
 export default function App() {
   const dispatch = useDispatch()
   const { data: game, selected, error } = useSelector((s) => s.game)
+  const { user, ready, error: authError } = useSelector((s) => s.auth)
   const playing = game?.status === 'playing'
   const timeUp = playing && game.remaining_seconds === 0
 
-  useEffect(() => { dispatch(resumeGame()) }, [dispatch])
+  const userId = user?.id
+  useEffect(() => { dispatch(loadUser()) }, [dispatch])
+  useEffect(() => { if (userId) dispatch(resumeGame()) }, [userId, dispatch])
 
   useEffect(() => {
     if (!playing) return
@@ -36,6 +41,8 @@ export default function App() {
     return () => clearInterval(timer)
   }, [timeUp, dispatch])
 
+  if (!ready) return <p className="p-10 text-center">불러오는 중...</p>
+  if (!user) return <AuthScreen />
   if (!game) return <StartScreen />
   if (!playing) return <Result />
 
@@ -49,9 +56,10 @@ export default function App() {
             ⏳ {formatTime(game.remaining_seconds)}
           </span>
           <button onClick={() => dispatch(leaveGame())} className="text-sm text-slate-400 underline">포기</button>
+          <button onClick={() => dispatch(logout())} className="text-sm text-slate-400 underline">로그아웃</button>
         </div>
       </header>
-      {error && <p role="alert" className="mb-3 rounded bg-red-900/60 p-2 text-sm">{error}</p>}
+      {(error || authError) && <p role="alert" className="mb-3 rounded bg-red-900/60 p-2 text-sm">{error || authError}</p>}
       <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
         <section className="space-y-4">
           <p className="text-sm text-slate-300">{game.theme.intro}</p>

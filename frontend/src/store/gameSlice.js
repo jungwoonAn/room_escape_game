@@ -1,28 +1,36 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit'
 import { api } from '../api.js'
+import { isExpired, logout, withdraw } from './authSlice.js'
 
-const SAVE_KEY = 'wizard-escape-game'
+// 같은 브라우저를 여러 계정이 써도 섞이지 않도록 사용자별로 저장
+const saveKey = (userId) => `wizard-escape-game:${userId}`
 const storage = {
-  get: () => { try { return localStorage.getItem(SAVE_KEY) } catch { return null } },
-  set: (id) => { try { localStorage.setItem(SAVE_KEY, id) } catch { /* 저장 불가 환경 */ } },
-  clear: () => { try { localStorage.removeItem(SAVE_KEY) } catch { /* 저장 불가 환경 */ } },
+  get: (u) => { try { return localStorage.getItem(saveKey(u)) } catch { return null } },
+  set: (u, id) => { try { localStorage.setItem(saveKey(u), id) } catch { /* 저장 불가 환경 */ } },
+  clear: (u) => { try { localStorage.removeItem(saveKey(u)) } catch { /* 저장 불가 환경 */ } },
 }
 
-export const startGame = createAsyncThunk('game/start', async (nickname) => {
-  const game = await api.createGame(nickname)
-  storage.set(game.id)
+export const startGame = createAsyncThunk('game/start', async (_, { getState }) => {
+  const userId = getState().auth.user.id
+  const game = await api.createGame()
+  storage.set(userId, game.id)
   return game
 })
 
-export const resumeGame = createAsyncThunk('game/resume', async () => {
-  const id = storage.get()
+export const resumeGame = createAsyncThunk('game/resume', async (_, { getState }) => {
+  const userId = getState().auth.user.id
+  const id = storage.get(userId)
   if (!id) return null
   try {
     return await api.getGame(id)
   } catch (e) {
-    if (e.status === 404) storage.clear()
+    if (e.code === '404') storage.clear(userId)
     throw e
   }
+})
+
+export const leaveGame = createAsyncThunk('game/leave', (_, { getState }) => {
+  storage.clear(getState().auth.user.id)
 })
 
 export const refreshGame = createAsyncThunk('game/refresh', (_, { getState }) =>
@@ -51,13 +59,12 @@ const slice = createSlice({
       state.selected = null
       state.notice = ''
     },
-    leaveGame() {
-      storage.clear()
-      return initialState
-    },
   },
   extraReducers: (builder) => {
     builder
+      .addCase(leaveGame.fulfilled, () => initialState)
+      .addCase(logout.fulfilled, () => initialState)
+      .addCase(withdraw.fulfilled, () => initialState)
       .addCase(startGame.fulfilled, (_, { payload }) => ({ ...initialState, data: payload }))
       .addCase(resumeGame.fulfilled, (state, { payload }) => { state.data = payload })
       .addCase(refreshGame.fulfilled, (state, { payload }) => { state.data = payload })
@@ -80,8 +87,9 @@ const slice = createSlice({
         (state) => { state.error = '' })
       .addMatcher((a) => a.type.startsWith('game/') && a.type.endsWith('/rejected'),
         (state, { error }) => { state.error = error.message })
+      .addMatcher(isExpired, () => initialState)
   },
 })
 
-export const { tick, closeModal, leaveGame } = slice.actions
+export const { tick, closeModal } = slice.actions
 export default slice.reducer
